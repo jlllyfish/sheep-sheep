@@ -39,9 +39,12 @@
   .t th, .t td { border-right: 1px solid #E5E5E5; border-bottom: 1px solid #E5E5E5; padding: 10px 12px; text-align: left; white-space: nowrap; }
   .t tr > :last-child { border-right: none; }
   .t thead th { background: #F6F6F6; font-weight: 700; cursor: pointer; user-select: none; position: sticky; top: 0; z-index: 2; box-shadow: 0 1px 0 #DDD; }
-  .t .clip { display: inline-block; max-width: 28rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .t .wr { white-space: normal; overflow-wrap: anywhere; min-width: 6ch; }
+  .t .clip { display: inline-block; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .totop { position: sticky; left: 0; display: flex; justify-content: flex-end; padding: 10px 12px; background: #fff; }
   .t thead th:hover { background: #EEE; }
+  .t thead th.hc:hover { filter: brightness(.95); }
+  .t thead th.hc i { color: inherit; }
   .t thead th i { color: #000091; font-size: 13px; margin-left: 4px; }
   .t tbody tr:hover td { background: #FAFAFA; }
   .t td.num, .t th.num { text-align: right; }
@@ -74,6 +77,7 @@
   .sw input:disabled + span { opacity: .5; cursor: wait; }
   .edit-in { border: 1px solid #CCC; border-radius: 4px; padding: 4px 6px; font-size: .82rem; font-family: inherit; background: #fff; color: #161616; width: 9rem; }
   .edit-in[type=number] { width: 7rem; text-align: right; }
+  .edit-in[type=date] { width: auto; }
   .edit-in:focus { outline: 2px solid #0A76F6; outline-offset: 1px; border-color: #0A76F6; }
   .edit-in:disabled { background: #F6F6F6; cursor: wait; }
   .lnk { color: inherit !important; text-decoration: none !important; background-image: none !important; }
@@ -136,6 +140,29 @@
 // ===== RÉFÉRENTIELS =====
 const TYPES = { text: "Texte", date: "Date", number: "Nombre", money: "Montant (€)", bool: "Oui / Non", badge: "Pastille", url: "Lien (URL)" };
 const COLORS = { "": "Défaut", green: "Vert", yellow: "Jaune", red: "Rouge", grey: "Gris" };
+// Couleurs d'en-tête : couleurs illustratives DSFR (fond 925, texte sun)
+const HEADS = {
+  "": ["Défaut (gris)"],
+  "blue-france": ["Bleu France", "#E3E3FD", "#000091"],
+  "blue-france-plain": ["Bleu France plein", "#000091", "#FFFFFF"],
+  "green-tilleul-verveine": ["Tilleul verveine", "#FBE769", "#66673D"],
+  "green-bourgeon": ["Bourgeon", "#C9FCAC", "#447049"],
+  "green-emeraude": ["Émeraude", "#C3FAD5", "#297254"],
+  "green-menthe": ["Menthe", "#BAFAEE", "#37635F"],
+  "green-archipel": ["Archipel", "#C7F6FC", "#006A6F"],
+  "blue-ecume": ["Écume", "#DEE5FD", "#2F4077"],
+  "blue-cumulus": ["Cumulus", "#DAE6FD", "#3558A2"],
+  "purple-glycine": ["Glycine", "#FDDBFA", "#6E445A"],
+  "pink-macaron": ["Macaron", "#FDDFDA", "#8D533E"],
+  "pink-tuile": ["Tuile", "#FDDFDB", "#A94645"],
+  "yellow-tournesol": ["Tournesol", "#FDE39C", "#716043"],
+  "yellow-moutarde": ["Moutarde", "#FDE2B5", "#695240"],
+  "orange-terre-battue": ["Terre battue", "#FDDFD8", "#755348"],
+  "brown-cafe-creme": ["Café crème", "#F4E3C7", "#685C48"],
+  "brown-caramel": ["Caramel", "#F3E2D9", "#845D48"],
+  "brown-opera": ["Opéra", "#F3E2D7", "#745B47"],
+  "beige-gris-galet": ["Gris galet", "#EEE4D9", "#6A6156"]
+};
 const KINDS = { select: "Liste déroulante", search: "Recherche texte", bool: "Oui / Non" };
 
 // ===== ÉTAT =====
@@ -156,7 +183,7 @@ grist.ready({ requiredAccess: "full", onEditOptions: () => {
   if (document.getElementById("cfg").hidden) openCfg();
   window.scrollTo({ top: 0, behavior: "smooth" });
 } });
-const VERSION = "2026-12-01-a";
+const VERSION = "2026-12-07-c";
 console.info("Widget tableau générique — version", VERSION);
 const metaReady = loadMeta();
 // Comme le widget d'origine : vue cloisonnée (une seule valeur visible, via les règles d'accès Grist)
@@ -191,7 +218,17 @@ function fmtMoney(n) { return (Number(n) || 0).toLocaleString("fr-FR") + " €";
 function fmtNum(n) { return (Number(n) || 0).toLocaleString("fr-FR"); }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function colById(id) { return id ? cfg.columns.find(c => c.id === id) : null; }
-function clip(t) { return t.length > 60 ? `<span class="clip" title="${esc(t)}">${esc(t)}</span>` : esc(t); }
+// Texte long tronqué (texte complet au survol). Longueur réglable : « Longueur max. des textes » (0 = jamais tronqué)
+// Longueur max. : valeur de la colonne si renseignée, sinon réglage général (60 par défaut)
+function lenOf(v) { return v === undefined || v === null || v === "" ? null : Math.max(0, parseInt(v, 10) || 0); }
+function clipLenFor(c) { const n = lenOf(c && c.clipLen); return n !== null ? n : (lenOf(cfg && cfg.clipLen) ?? 60); }
+// Retour à la ligne : la colonne ne dépasse pas « Long. max » caractères (60 par défaut) et le texte n'est plus coupé
+function wrapOf(c) { return !!(c && (c.wrap || cfg.wrapAll)); }
+function wrapBox(c, html) { return wrapOf(c) ? `<div class="wr" style="max-width:${clipLenFor(c) || 60}ch">${html}</div>` : html; }
+function lenCell(c) { return wrapOf(c) ? 0 : clipLenFor(c); }
+function clip(t, n = clipLenFor(null)) {
+  return n && t.length > n ? `<span class="clip" style="max-width:${n}ch" title="${esc(t)}">${esc(t)}</span>` : esc(t);
+}
 // Hauteur du tableau = espace restant dans la fenêtre (en-têtes figés pendant le défilement)
 function fitTable() {
   const el = document.querySelector(".tbl-scroll");
@@ -208,7 +245,7 @@ function bc(c, val) {
 }
 // Lien cliquable depuis la valeur de la cellule.
 // Gère le format « Lien » de Grist (« libellé https://… ») ; seuls http(s), mailto et tel sont acceptés.
-function linkCell(t) {
+function linkCell(t, n) {
   t = t.trim();
   if (!t) return "";
   let label = t, href = t;
@@ -221,7 +258,7 @@ function linkCell(t) {
     else return esc(t); // pas une adresse : affichée telle quelle
   }
   if (label === t) label = t.replace(/^(https?:\/\/(www\.)?|mailto:|tel:)/i, "").replace(/\/$/, ""); // URL seule : affichage raccourci
-  return `<a class="lnk url" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(href)}">${clip(label)} <i class="ri-external-link-line"></i></a>`;
+  return `<a class="lnk url" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(href)}">${clip(label, n)} <i class="ri-external-link-line"></i></a>`;
 }
 function sumOf(rows, id) { return rows.reduce((s, r) => s + (Number(r[id]) || 0), 0); }
 function matches(text, q) {
@@ -268,6 +305,9 @@ function defaultConfig() {
   return {
     title: TABLE_ID ? TABLE_ID.replace(/_/g, " ") : "Tableau",
     unit: "ligne",
+    clipLen: 60,
+    headColor: "",
+    wrapAll: false,
     totalRow: false,
     hideGear: false,
     summaryCol: "",
@@ -433,10 +473,12 @@ function render() {
   let h = '<div class="tbl-scroll"><table class="t"><thead><tr>';
   COLS.forEach(c => {
     const ic = sort.col === c.id ? `<i class="ri-arrow-${sort.dir > 0 ? "up" : "down"}-s-line"></i>` : "";
-    h += `<th class="${align(c)}" data-col="${esc(c.id)}">${esc(c.label)}${ic}</th>`;
+    const hk = c.headColor || cfg.headColor || "";
+    const hd = HEADS[hk] && HEADS[hk][1] ? HEADS[hk] : null;
+    h += `<th class="${align(c)}${hd ? " hc" : ""}" data-col="${esc(c.id)}"${hd ? ` style="background:${hd[1]};color:${hd[2]}"` : ""}>${wrapBox(c, esc(c.label) + ic)}</th>`;
   });
   h += "</tr></thead><tbody>";
-  rows.forEach(r => { h += "<tr>" + COLS.map(c => `<td class="${align(c)}">${cell(c, r)}</td>`).join("") + "</tr>"; });
+  rows.forEach(r => { h += "<tr>" + COLS.map(c => `<td class="${align(c)}">${wrapBox(c, cell(c, r))}</td>`).join("") + "</tr>"; });
   h += "</tbody>";
   const summed = c => c.total && (c.type === "number" || c.type === "money");
   if (cfg.totalRow && COLS.some(summed)) {
@@ -482,10 +524,16 @@ function cell(c, r) {
     const raw = v === null || v === undefined ? "" : isNum && isNaN(Number(v)) ? "" : String(isNum ? v : txt(v));
     h = `<input class="edit-in" type="${isNum ? "number" : "text"}"${isNum ? ' step="any"' : ""} data-id="${r.id}" data-col="${esc(c.id)}" data-t="${isNum ? "num" : "text"}" data-old="${esc(raw)}" value="${esc(raw)}" title="Modifier puis Entrée">`;
     if (c.type === "money") h += " €";
+  } else if (c.edit && editable() && c.type === "date") {
+    // Date modifiable : sélecteur de date (l'heure éventuelle d'une colonne Date/heure est conservée)
+    const d = toDate(v);
+    const raw = d ? d.toISOString().slice(0, 10) : "";
+    const tod = d ? Math.round(d.getTime() / 1000) % 86400 : 0;
+    h = `<input class="edit-in" type="date" data-id="${r.id}" data-col="${esc(c.id)}" data-t="date" data-tod="${tod}" data-old="${raw}" value="${raw}" title="Modifier la date">`;
   } else if (c.url && txt(v) && !locked) {
     // Modèle d'URL : {value} = valeur de la cellule, {Autre_colonne} = valeur d'une autre colonne
     const href = c.url.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(txt(k === "value" ? v : r[k])));
-    h = `<a class="lnk" href="${esc(href)}" target="_blank" rel="noopener">${clip(txt(v))}</a>`;
+    h = `<a class="lnk" href="${esc(href)}" target="_blank" rel="noopener">${clip(txt(v), lenCell(c))}</a>`;
   } else switch (c.type) {
     // Si la valeur ne correspond pas au format choisi, on l'affiche telle quelle plutôt que vide
     case "date": { const d = toDate(v); h = d ? fmtDate(d) : esc(txt(v)); break; }
@@ -496,9 +544,9 @@ function cell(c, r) {
         ? `<label class="sw" title="Modifier"><input type="checkbox" class="edit-sw" data-id="${r.id}" data-col="${esc(c.id)}" ${v === true ? "checked" : ""}><span></span></label>`
         : (v === true ? '<span class="badge b-ok">Oui</span>' : '<span class="badge b-no">Non</span>');
       break;
-    case "url": h = linkCell(txt(v)); break;
+    case "url": h = linkCell(txt(v), lenCell(c)); break;
     case "badge": h = txt(v) ? `<span class="badge b-state ${bc(c, txt(v))}">${esc(txt(v))}</span>` : ""; break;
-    default: h = clip(txt(v));
+    default: h = clip(txt(v), lenCell(c));
   }
   if (c.sub) { const s = txt(r[c.sub]); if (s) h += `<span class="badge b-sub ${bc(colById(c.sub), s)}">${esc(s)}</span>`; }
   return h;
@@ -526,6 +574,11 @@ async function setVal(input) {
   if (input.dataset.t === "num") {
     val = raw === "" ? null : Number(raw.replace(",", "."));
     if (val !== null && isNaN(val)) { input.value = input.dataset.old; toast("Valeur non numérique", true); return; }
+  } else if (input.dataset.t === "date") {
+    // Grist stocke les dates en secondes depuis le 01/01/1970 (UTC)
+    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (raw && !m) { input.value = input.dataset.old; toast("Date invalide", true); return; }
+    val = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 1000 + (+input.dataset.tod || 0) : null;
   }
   input.disabled = true;
   try {
@@ -574,7 +627,7 @@ function colorRow(c, i) {
   const vals = [...new Set(ALL.map(r => txt(r[c.id])).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
   Object.keys(c.colors || {}).forEach(v => { if (!vals.includes(v)) vals.push(v); });
   const shown = vals.slice(0, 40);
-  return `<tr class="colors-row"><td></td><td colspan="11"><div class="col-map">
+  return `<tr class="colors-row"><td></td><td colspan="14"><div class="col-map">
     <span style="font-size:.75rem;color:#000091;font-weight:700">Couleurs de « ${esc(c.label)} » :</span>
     <label>Par défaut ${sel(c.color, `data-cdef="${i}"`)}</label>
     ${shown.map(v => `<label><span class="badge ${c.type === "badge" ? "b-state" : "b-sub"} ${bc(c, v)}" style="display:inline-block;margin:0">${esc(v)}</span>${sel((c.colors || {})[v], `data-cval="${i}" data-v="${esc(v)}"`)}</label>`).join("")}
@@ -582,6 +635,14 @@ function colorRow(c, i) {
   </div></td></tr>`;
 }
 let dragFrom = null;
+// Liste des couleurs d'en-tête ; perCol : première option = « réglage général »
+function headOpts(sel, perCol) {
+  return Object.entries(HEADS).map(([k, [t, bg]]) => {
+    const lab = perCol && k === "" ? "Général" : t;
+    const st = bg ? ` style="background:${bg}"` : "";
+    return `<option value="${k}"${k === (sel || "") ? " selected" : ""}${st}>${lab}</option>`;
+  }).join("");
+}
 function openCfg() {
   const box = document.getElementById("cfg");
   if (!box.hidden) { box.hidden = true; return; }
@@ -609,7 +670,10 @@ function drawCfg() {
     <div class="cfg-grid">
       <label class="cfg-row">Titre<input data-k="title" value="${esc(draft.title)}"></label>
       <label class="cfg-row">Nom d'une ligne (singulier)<input data-k="unit" value="${esc(draft.unit)}"><small>Ex. : dossier → « 12 dossiers »</small></label>
+      <label class="cfg-row">Couleur des en-têtes (par défaut)<select data-k="headColor">${headOpts(draft.headColor)}</select><small>Couleurs illustratives DSFR. Modifiable aussi par colonne.</small></label>
+      <label class="cfg-row">Longueur max. des textes (caractères)<input type="number" min="0" step="10" data-k="clipLen" value="${esc(draft.clipLen ?? 60)}"><small>Au-delà, texte coupé (complet au survol). 0 = jamais coupé. Réglable aussi par colonne.</small></label>
       <label class="cfg-row" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-k="hideGear" ${draft.hideGear ? "checked" : ""}>Masquer la roue dentée<small>Pour rouvrir les réglages : menu ⋮ du widget dans Grist → « Ouvrir la configuration »</small></label>
+      <label class="cfg-row" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-k="wrapAll" ${draft.wrapAll ? "checked" : ""}>Retour à la ligne dans toutes les colonnes<small>Largeur limitée à « Longueur max. » caractères. Réglable aussi par colonne.</small></label>
       <label class="cfg-row" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-k="totalRow" ${draft.totalRow ? "checked" : ""}>Ligne TOTAL en bas du tableau<small>(somme des colonnes Nombre / Montant cochées « Total »)</small></label>
       <label class="cfg-row">Somme affichée sous le titre<select data-k="summaryCol">${colOpts(draft.summaryCol, "Aucune")}</select></label>
       <label class="cfg-row">Colonne de cloisonnement<select data-k="lockCol">${colOpts(draft.lockCol, "Aucune")}</select><small>Si une seule valeur est visible (vue partagée filtrée), le widget passe en lecture seule.</small></label>
@@ -634,7 +698,7 @@ function drawCfg() {
       <button class="reset" id="hideAll">Tout masquer</button>
     </div>
     <div class="cfg-tbl"><table>
-      <thead><tr><th></th><th>Afficher</th><th>Libellé</th><th>Format</th><th>Total</th><th>Surligner</th><th title="Formats Oui/Non, Nombre, Montant et Texte">Modifiable</th><th>Lien (modèle d'URL)</th><th>Pastille sous la valeur</th><th>Couleurs</th><th>Colonne Grist</th><th>Exemple</th></tr></thead>
+      <thead><tr><th></th><th>Afficher</th><th>Libellé</th><th>Format</th><th>Total</th><th>Surligner</th><th title="Couleur d'en-tête (DSFR)">En-tête</th><th title="Nombre de caractères avant coupure (vide = réglage général, 0 = jamais). Avec retour à la ligne : largeur de la colonne.">Long. max</th><th title="Retour à la ligne : la colonne ne dépasse pas « Long. max » caractères de large">À la ligne</th><th title="Formats Oui/Non, Nombre, Montant, Texte et Date">Modifiable</th><th>Lien (modèle d'URL)</th><th>Pastille sous la valeur</th><th>Couleurs</th><th>Colonne Grist</th><th>Exemple</th></tr></thead>
       <tbody>${shown.map(([c, i]) => `<tr data-row="${i}">
         <td class="drag" title="Glisser pour déplacer"><i class="ri-draggable"></i></td>
         <td class="c"><input type="checkbox" data-ci="${i}" data-ck="show" checked></td>
@@ -642,13 +706,16 @@ function drawCfg() {
         <td><select data-ci="${i}" data-ck="type">${opts(TYPES, c.type)}</select></td>
         <td class="c"><input type="checkbox" data-ci="${i}" data-ck="total" ${c.total ? "checked" : ""}></td>
         <td class="c"><input type="checkbox" data-ci="${i}" data-ck="highlight" ${c.highlight ? "checked" : ""}></td>
+        <td><select data-ci="${i}" data-ck="headColor" style="max-width:130px">${headOpts(c.headColor, true)}</select></td>
+        <td><input type="number" min="0" step="10" data-ci="${i}" data-ck="clipLen" value="${esc(c.clipLen ?? "")}" placeholder="${esc(draft.clipLen ?? 60)}" style="width:5rem"></td>
+        <td class="c"><input type="checkbox" data-ci="${i}" data-ck="wrap" ${c.wrap ? "checked" : ""}${draft.wrapAll ? " disabled checked title=\"Activé pour toutes les colonnes (réglage général)\"" : ""}></td>
         <td class="c"><input type="checkbox" data-ci="${i}" data-ck="edit" ${c.edit ? "checked" : ""}></td>
         <td><input data-ci="${i}" data-ck="url" value="${esc(c.url)}" placeholder="https://…/{value}" style="width:160px"></td>
         <td><select data-ci="${i}" data-ck="sub" title="${esc(colById2(c.sub))}">${colOpts(c.sub, "—")}</select></td>
         <td class="c" style="white-space:nowrap">${c.type === "badge" ? palBtn(c.id, c.id, "Couleurs de cette colonne") : ""}${c.sub ? palBtn(c.id, c.sub, "Couleurs de la pastille sous la valeur") : ""}</td>
         <td><code>${esc(c.id)}</code></td>
         <td>${sample(c)}</td>
-      </tr>${colorOpen && colorOpen.row === c.id ? colorRowFor(colorOpen.target) : ""}`).join("") || '<tr><td colspan="12">Aucune colonne affichée</td></tr>'}</tbody>
+      </tr>${colorOpen && colorOpen.row === c.id ? colorRowFor(colorOpen.target) : ""}`).join("") || '<tr><td colspan="15">Aucune colonne affichée</td></tr>'}</tbody>
     </table></div>
 
     ${hiddenCols.length ? `<details id="hidCols" ${hiddenOpen ? "open" : ""}>
@@ -674,6 +741,7 @@ function drawCfg() {
   box.querySelectorAll("[data-k]").forEach(el => bind(el, v => {
     draft[el.dataset.k] = v;
     // Activation de la ligne TOTAL : si aucune colonne cochée, on coche toutes les colonnes Nombre / Montant affichées
+    if (el.dataset.k === "wrapAll") drawCfg();
     if (el.dataset.k === "totalRow") {
       const num = c => c.show && (c.type === "number" || c.type === "money");
       if (v && !draft.columns.some(c => num(c) && c.total)) draft.columns.forEach(c => { if (num(c)) c.total = true; });
